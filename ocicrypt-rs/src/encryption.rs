@@ -1,11 +1,13 @@
 // Copyright The ocicrypt Authors.
 // SPDX-License-Identifier: Apache-2.0
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::fmt;
 use std::io::Read;
 use std::sync::LazyLock;
 
-use anyhow::{anyhow, Result};
+use anyhow::{anyhow, ensure, Context, Result};
 use base64::Engine;
 
 use crate::blockcipher::{
@@ -17,11 +19,25 @@ use crate::keywrap::KeyWrapper;
 use crate::{get_key_wrapper, KEY_WRAPPERS_ANNOTATIONS};
 
 static DEFAULT_ANNOTATION_MAP: LazyLock<BTreeMap<String, String>> = LazyLock::new(BTreeMap::new);
+const PUB_OPTS_ANNOTATION: &str = "org.opencontainers.image.enc.pubopts";
 
 // EncryptLayerFinalizer can get the annotations to set for the encrypted layer
-#[derive(Debug, Default, Clone)]
+#[derive(Default, Clone)]
 pub struct EncLayerFinalizer {
     lbco: LayerBlockCipherOptions,
+    rewrap: Option<RewrapOptions>,
+}
+
+#[derive(Clone)]
+struct RewrapOptions {
+    private: Vec<u8>,
+    public_annotation: String,
+}
+
+impl fmt::Debug for EncLayerFinalizer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("EncLayerFinalizer").finish_non_exhaustive()
+    }
 }
 
 impl EncLayerFinalizer {
@@ -32,13 +48,22 @@ impl EncLayerFinalizer {
         annotations: Option<&BTreeMap<String, String>>,
         finalizer: Option<&mut impl EncryptionFinalizer>,
     ) -> Result<BTreeMap<String, String>> {
-        let mut priv_opts = vec![];
-        let mut pub_opts = vec![];
-        if let Some(finalizer) = finalizer {
-            finalizer.finalized_lbco(&mut self.lbco)?;
-            priv_opts = serde_json::to_vec(&self.lbco.private)?;
-            pub_opts = serde_json::to_vec(&self.lbco.public)?;
-        }
+        let (priv_opts, pub_opts) = if let Some(rewrap) = &self.rewrap {
+            ensure!(finalizer.is_none(), "rewrapping does not encrypt the layer");
+            (
+                Cow::Borrowed(rewrap.private.as_slice()),
+                rewrap.public_annotation.clone(),
+            )
+        } else {
+            finalizer
+                .context("missing finalizer for a newly encrypted layer")?
+                .finalized_lbco(&mut self.lbco)?;
+            (
+                Cow::Owned(serde_json::to_vec(&self.lbco.private)?),
+                base64::engine::general_purpose::STANDARD
+                    .encode(serde_json::to_vec(&self.lbco.public)?),
+            )
+        };
 
         let mut new_annotations = BTreeMap::new();
         let mut keys_wrapped = false;
@@ -65,10 +90,7 @@ impl EncLayerFinalizer {
             return Err(anyhow!("no encryptor found to handle encryption"));
         }
 
-        new_annotations.insert(
-            "org.opencontainers.image.enc.pubopts".to_string(),
-            base64::engine::general_purpose::STANDARD.encode(pub_opts),
-        );
+        new_annotations.insert(PUB_OPTS_ANNOTATION.to_owned(), pub_opts);
 
         Ok(new_annotations)
     }
@@ -130,7 +152,7 @@ fn pre_unwrap_key(
 }
 
 fn get_layer_pub_opts(annotations: &BTreeMap<String, String>) -> Result<Vec<u8>> {
-    if let Some(pub_opts) = annotations.get("org.opencontainers.image.enc.pubopts") {
+    if let Some(pub_opts) = annotations.get(PUB_OPTS_ANNOTATION) {
         return Ok(base64::engine::general_purpose::STANDARD.decode(pub_opts)?);
     }
 
@@ -213,36 +235,44 @@ pub fn encrypt_layer<'a, R: 'a + Read>(
     Option<impl Read + EncryptionFinalizer + 'a>,
     EncLayerFinalizer,
 )> {
-    let mut encrypted = false;
-    for (annotations_id, _scheme) in KEY_WRAPPERS_ANNOTATIONS.iter() {
-        let anno = annotations.unwrap_or(&DEFAULT_ANNOTATION_MAP);
-        if anno.contains_key(annotations_id) {
-            if let Some(decrypt_config) = ec.decrypt_config.as_ref() {
-                decrypt_layer_key_opts_data(decrypt_config, annotations)?;
-                get_layer_pub_opts(anno)?;
+    let anno = annotations.unwrap_or(&DEFAULT_ANNOTATION_MAP);
+    if KEY_WRAPPERS_ANNOTATIONS
+        .keys()
+        .any(|annotations_id| anno.contains_key(annotations_id))
+    {
+        let decrypt_config = ec
+            .decrypt_config
+            .as_ref()
+            .context("EncryptConfig::decrypt_config must not be None for encrypted layers")?;
+        let private = decrypt_layer_key_opts_data(decrypt_config, annotations)?;
+        let public_annotation = anno
+            .get(PUB_OPTS_ANNOTATION)
+            .context("missing public options for encrypted layer")?;
+        let mut opts = LayerBlockCipherOptions {
+            private: serde_json::from_slice(&private)?,
+            public: serde_json::from_slice(&get_layer_pub_opts(anno)?)?,
+        };
+        // Enforce the same cipher policy as decryption without reading the layer.
+        LayerBlockCipherHandler::new()?.decrypt(std::io::empty(), &mut opts)?;
 
-                // already encrypted!
-                encrypted = true;
-            } else {
-                return Err(anyhow!(
-                    "EncryptConfig::decrypt_config must not be None for encrypted layers"
-                ));
-            }
-        }
+        return Ok((
+            None,
+            EncLayerFinalizer {
+                rewrap: Some(RewrapOptions {
+                    private,
+                    public_annotation: public_annotation.clone(),
+                }),
+                ..Default::default()
+            },
+        ));
     }
 
-    if !encrypted {
-        let mut lbch = LayerBlockCipherHandler::new()?;
-        let mut lbco = LayerBlockCipherOptions::default();
+    let mut lbch = LayerBlockCipherHandler::new()?;
+    let mut lbco = LayerBlockCipherOptions::default();
 
-        lbch.encrypt(layer_reader, AES256CTR, &mut lbco)?;
-        lbco.private.digest = digest.to_string();
-        let enc_layer_finalizer = EncLayerFinalizer { lbco };
-
-        Ok((Some(lbch), enc_layer_finalizer))
-    } else {
-        Ok((None, EncLayerFinalizer::default()))
-    }
+    lbch.encrypt(layer_reader, AES256CTR, &mut lbco)?;
+    lbco.private.digest = digest.to_string();
+    Ok((Some(lbch), EncLayerFinalizer { lbco, rewrap: None }))
 }
 
 // decrypt_layer decrypts a layer trying one keywrapper after the other to see whether it
@@ -365,6 +395,95 @@ mod tests {
             .unwrap();
         assert_eq!(layer_data, plaintext_data);
         assert_eq!(digest, dec_digest);
+    }
+
+    #[test]
+    fn rewrap_encrypted_layer_for_another_recipient() {
+        if run_jwe_test_in_child("encryption::tests::rewrap_encrypted_layer_for_another_recipient")
+        {
+            return;
+        }
+
+        struct UnreadableLayer;
+
+        impl Read for UnreadableLayer {
+            fn read(&mut self, _buf: &mut [u8]) -> std::io::Result<usize> {
+                panic!("rewrapping must not read the encrypted layer");
+            }
+        }
+
+        let old_key = Rsa::generate(2048).unwrap();
+        let new_key = Rsa::generate(2048).unwrap();
+        let mut old_ec = EncryptConfig::default();
+        old_ec
+            .encrypt_with_jwe(vec![old_key.public_key_to_pem().unwrap()])
+            .unwrap();
+        let mut old_dc = DecryptConfig::default();
+        old_dc
+            .decrypt_with_priv_keys(vec![old_key.private_key_to_pem().unwrap()], vec![vec![]])
+            .unwrap();
+        let mut new_dc = DecryptConfig::default();
+        new_dc
+            .decrypt_with_priv_keys(vec![new_key.private_key_to_pem().unwrap()], vec![vec![]])
+            .unwrap();
+        let mut new_ec = EncryptConfig {
+            decrypt_config: Some(old_dc.clone()),
+            ..Default::default()
+        };
+        new_ec
+            .encrypt_with_jwe(vec![new_key.public_key_to_pem().unwrap()])
+            .unwrap();
+
+        let layer_data = b"encrypted OCI layer";
+        let digest = format!("sha256:{:x}", Sha256::digest(layer_data));
+        let (reader, mut finalizer) =
+            encrypt_layer(&old_ec, &layer_data[..], None, &digest).unwrap();
+        let mut reader = reader.unwrap();
+        let mut ciphertext = Vec::new();
+        reader.read_to_end(&mut ciphertext).unwrap();
+        let annotations = finalizer
+            .finalize_annotations(&old_ec, None, Some(&mut reader))
+            .unwrap();
+        let original_options = decrypt_layer_key_opts_data(&old_dc, Some(&annotations)).unwrap();
+
+        let (mut reader, mut finalizer) =
+            encrypt_layer(&new_ec, UnreadableLayer, Some(&annotations), "").unwrap();
+        assert!(reader.is_none());
+        let updated = finalizer
+            .finalize_annotations(&new_ec, Some(&annotations), reader.as_mut())
+            .unwrap();
+        assert_eq!(
+            updated[PUB_OPTS_ANNOTATION],
+            annotations[PUB_OPTS_ANNOTATION]
+        );
+        let rewrapped_options = decrypt_layer_key_opts_data(&new_dc, Some(&updated)).unwrap();
+        assert!(
+            original_options == rewrapped_options,
+            "private options changed"
+        );
+
+        for dc in [&old_dc, &new_dc] {
+            let (reader, decrypted_digest) =
+                decrypt_layer(dc, ciphertext.as_slice(), Some(&updated), false).unwrap();
+            let mut plaintext = Vec::new();
+            reader.unwrap().read_to_end(&mut plaintext).unwrap();
+            assert_eq!(plaintext, layer_data);
+            assert_eq!(decrypted_digest, digest);
+        }
+
+        let mut unsupported = annotations.clone();
+        let mut pub_opts: PublicLayerBlockCipherOptions =
+            serde_json::from_slice(&get_layer_pub_opts(&annotations).unwrap()).unwrap();
+        pub_opts.cipher_type = "unsupported-cipher".to_owned();
+        unsupported.insert(
+            PUB_OPTS_ANNOTATION.to_owned(),
+            base64::engine::general_purpose::STANDARD
+                .encode(serde_json::to_vec(&pub_opts).unwrap()),
+        );
+        assert!(
+            encrypt_layer(&new_ec, UnreadableLayer, Some(&unsupported), "")
+                .is_err_and(|err| err.to_string().contains("unsupported cipher type"))
+        );
     }
 
     #[cfg(feature = "async-io")]
