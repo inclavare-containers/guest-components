@@ -629,39 +629,49 @@ fn sha384_canonical(value: &Value) -> anyhow::Result<Vec<u8>> {
 mod tests {
     use super::*;
 
+    fn test_session_credential() -> StsCredential {
+        StsCredential {
+            ak: hex::encode(rand::random::<[u8; 16]>()),
+            sk: hex::encode(rand::random::<[u8; 32]>()),
+            sts: hex::encode(rand::random::<[u8; 24]>()),
+        }
+    }
+
+    fn test_session_token(credential: &StsCredential) -> String {
+        format!("{}:{}:{}", credential.ak, credential.sk, credential.sts)
+    }
+
     #[tokio::test]
     async fn supplied_session_credentials_are_used_without_imds() {
+        let expected = test_session_credential();
         let client = AttestationClient::from_session(
             "kst-test".into(),
-            StsCredential {
-                ak: "supplied-ak".into(),
-                sk: "supplied-sk".into(),
-                sts: "supplied-sts".into(),
-            },
+            expected.clone(),
             reqwest::Client::new(),
             DEFAULT_AA_SOCKET.into(),
         );
         let credential = client.get_session_credential().await.unwrap();
-        assert_eq!(credential.ak, "supplied-ak");
-        assert_eq!(credential.sk, "supplied-sk");
-        assert_eq!(credential.sts, "supplied-sts");
+        assert!(credential.ak == expected.ak, "access key ID changed");
+        assert!(credential.sk == expected.sk, "access key secret changed");
+        assert!(credential.sts == expected.sts, "STS token changed");
     }
 
     #[test]
     fn export_settings_preserves_the_vault_provider_shape() {
+        let fixture = test_session_credential();
+        let expected = test_session_token(&fixture);
         let client = AttestationClient::from_session(
             "kst-test".into(),
-            StsCredential {
-                ak: "test-ak".into(),
-                sk: "test-sk".into(),
-                sts: "test-sts".into(),
-            },
+            fixture,
             reqwest::Client::new(),
             DEFAULT_AA_SOCKET.into(),
         );
         let settings = client.export_provider_settings().unwrap();
         assert_eq!(settings["kms_instance_id"], "kst-test");
-        assert_eq!(settings["sts_token"], "test-ak:test-sk:test-sts");
+        assert!(
+            settings["sts_token"].as_str() == Some(expected.as_str()),
+            "serialized STS credential changed"
+        );
         assert!(!settings.contains_key("ecs_ram_role_name"));
     }
 
@@ -732,10 +742,12 @@ mod tests {
 
     #[test]
     fn parse_direct_sts_token() {
-        let credential = parse_sts_token("ak:sk:sts:with:colons").unwrap();
-        assert_eq!(credential.ak, "ak");
-        assert_eq!(credential.sk, "sk");
-        assert_eq!(credential.sts, "sts:with:colons");
+        let mut expected = test_session_credential();
+        expected.sts.push_str(":with:colons");
+        let credential = parse_sts_token(&test_session_token(&expected)).unwrap();
+        assert!(credential.ak == expected.ak, "access key ID changed");
+        assert!(credential.sk == expected.sk, "access key secret changed");
+        assert!(credential.sts == expected.sts, "STS token changed");
     }
 
     #[test]
@@ -743,7 +755,7 @@ mod tests {
         let settings = AliAttestationProviderSettings {
             kms_instance_id: "kst-test".to_string(),
             ecs_ram_role_name: Some("test-role".to_string()),
-            sts_token: Some("ak:sk:sts".to_string()),
+            sts_token: Some(test_session_token(&test_session_credential())),
             kms_ca_cert: None,
             tee: default_tee(),
         };

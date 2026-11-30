@@ -51,9 +51,12 @@ mod tests {
 
     #[test]
     fn test_sign() {
+        use sha2::{Digest, Sha256};
+
+        let fixture_key = hex::encode(Sha256::digest(b"aliyun-openapi-signature-test-vector"));
         assert_eq!(
-            sign("plaintext", "123").unwrap(),
-            "BmKA4TUoQuVAeZ7ocuAGNI0YTN4="
+            sign("openapi test request", &fixture_key).unwrap(),
+            "8JA9yTeI+NZjkUjiXrln8+v7L4c="
         );
     }
 }
