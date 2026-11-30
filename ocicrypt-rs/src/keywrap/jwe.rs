@@ -3,15 +3,19 @@
 
 use std::collections::HashMap;
 
-use anyhow::{anyhow, Result};
+use anyhow::{anyhow, ensure, Context, Result};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use josekit::jwe::{
     deserialize_json, serialize_general_json, JweDecrypter, JweEncrypter, JweHeader, JweHeaderSet,
     ECDH_ES_A256KW, RSA_OAEP_256,
 };
 use josekit::jwk::{Jwk, KeyAlg, KeyFormat, KeyInfo};
+use serde::Deserialize;
 
 use crate::config::{DecryptConfig, EncryptConfig};
 use crate::keywrap::KeyWrapper;
+
+const CONTENT_ENCRYPTION: &str = "A256GCM";
 
 /// A Jwe keywrapper
 #[derive(Debug)]
@@ -90,7 +94,7 @@ impl KeyWrapper for JweKeyWrapper {
 
         let src_rheader = JweHeader::new();
         let mut src_header = JweHeaderSet::new();
-        src_header.set_content_encryption("A256GCM", true);
+        src_header.set_content_encryption(CONTENT_ENCRYPTION, true);
 
         let recipients: Vec<(Option<&JweHeader>, &dyn JweEncrypter)> = encrypters
             .iter()
@@ -104,6 +108,25 @@ impl KeyWrapper for JweKeyWrapper {
     fn unwrap_keys(&self, dc: &DecryptConfig, jwe_string: &[u8]) -> Result<Vec<u8>> {
         let data = std::str::from_utf8(jwe_string)
             .map_err(|_e| anyhow!("jwe: invalid data to unwrap_keys()"))?;
+
+        #[derive(Deserialize)]
+        struct JweEnvelope {
+            protected: String,
+        }
+
+        // Check the protected header before JOSE combines the recipient headers.
+        let envelope: JweEnvelope =
+            serde_json::from_str(data).context("jwe: missing or invalid protected header")?;
+        let protected = URL_SAFE_NO_PAD
+            .decode(envelope.protected)
+            .context("jwe: invalid protected header encoding")?;
+        let protected =
+            JweHeader::from_bytes(&protected).context("jwe: invalid protected header")?;
+        ensure!(
+            protected.content_encryption() == Some(CONTENT_ENCRYPTION),
+            "jwe: protected enc must be {CONTENT_ENCRYPTION}"
+        );
+
         let privkeys = self
             .private_keys(&dc.param)
             .ok_or_else(|| anyhow!("jwe: invalid configuration for keyunwrap"))?;
@@ -170,6 +193,11 @@ mod tests {
 
         let json = jwe_key_wrapper.wrap_keys(&ec, &payload).unwrap();
         let envelope: serde_json::Value = serde_json::from_slice(&json).unwrap();
+        let protected = URL_SAFE_NO_PAD
+            .decode(envelope["protected"].as_str().unwrap())
+            .unwrap();
+        let protected = JweHeader::from_bytes(&protected).unwrap();
+        assert_eq!(protected.content_encryption(), Some("A256GCM"));
         let recipients = envelope["recipients"].as_array().unwrap();
         assert_eq!(recipients[0]["header"]["alg"], "RSA-OAEP-256");
         assert_eq!(recipients[1]["header"]["alg"], "ECDH-ES+A256KW");
@@ -229,5 +257,38 @@ mod tests {
         ec.encrypt_with_jwe(vec![jwk.to_string().into_bytes()])
             .unwrap();
         assert!(wrapper.wrap_keys(&ec, b"layer options").is_err());
+    }
+
+    #[test]
+    fn rejects_unsupported_or_unprotected_content_encryption() {
+        let rsa = Rsa::generate(2048).unwrap();
+        let encrypter = RSA_OAEP_256
+            .encrypter_from_pem(rsa.public_key_to_pem().unwrap())
+            .unwrap();
+        let mut dc = DecryptConfig::default();
+        dc.decrypt_with_priv_keys(vec![rsa.private_key_to_pem().unwrap()], vec![vec![]])
+            .unwrap();
+
+        for (enc, protected) in [
+            ("A128GCM", true),
+            ("A256CBC-HS512", true),
+            ("A256GCM", false),
+        ] {
+            let mut header = JweHeaderSet::new();
+            header.set_content_encryption(enc, protected);
+            // The JWE can have a protected header while placing `enc` elsewhere.
+            header.set_token_type("test", true);
+            let envelope = serialize_general_json(
+                b"layer options",
+                Some(&header),
+                &[(None, &encrypter as &dyn JweEncrypter)],
+                None,
+            )
+            .unwrap();
+            let error = JweKeyWrapper {}
+                .unwrap_keys(&dc, envelope.as_bytes())
+                .unwrap_err();
+            assert_eq!(error.to_string(), "jwe: protected enc must be A256GCM");
+        }
     }
 }
