@@ -3,7 +3,7 @@
 %global libdir /usr/lib
 
 Name:		trustiflux
-Version:	1.8.0
+Version:	1.8.1
 Release:	%{release}%{?dist}
 Summary:	A daemon service running inside TEE (Trusted Execution Environment) to confidential resource related APIs
 
@@ -168,6 +168,16 @@ rm -rf %{buildroot}
 %{libdir}/dracut/modules.d/99confidential-data-hub/module-setup.sh
 
 %changelog
+* Tue Dec 01 2026 Jiale Zhang <zhangjiale@linux.alibaba.com> - 1.8.1-1
+- Attestation: bind NVIDIA GPU evidence to the primary quote and fix H20
+  certificate extraction and zero-device fallback
+- Security: require authenticated AES-256-GCM layer key wrapping and
+  RSA-OAEP-256 for RSA resource responses and OCI JWE recipients
+- Image verification: require SHA-2 simple-signing digests and SHA-256
+  dm-verity data-block digests
+- Preserve OCI layer options when adding recipients, and generate test
+  credentials and cryptographic fixtures at runtime
+
 * Thu Nov 12 2026 Jiale Zhang <zhangjiale@linux.alibaba.com> - 1.8.0-1
 - CDH/KMS: support attested KMS sessions, authenticated CA bootstrap and
   binary secret responses with explicit credential validation
