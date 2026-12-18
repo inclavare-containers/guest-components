@@ -39,6 +39,14 @@ Summary:	Attestation Agent is a daemon service running inside TEE (Trusted Execu
 %description -n attestation-agent
 Attestation Agent is a daemon service running inside TEE (Trusted Execution Environment) to provide attestation related APIs.
 
+%package -n trustiflux-baseline
+Summary: One-shot enrollment of Trustee reference values from Attestation Agent
+Requires: attestation-agent = %{version}-%{release}
+
+%description -n trustiflux-baseline
+Collect attestation evidence during provisioning and enroll its verified
+measurements in Trustee RVPS without replacing previously approved values.
+
 %package -n trustiflux-api-server
 Summary:	REST API server exporting attestation and confidential data hub endpoints.
 Requires: attestation-agent = %{version}-%{release}
@@ -82,6 +90,9 @@ export RUSTFLAGS="${RUSTFLAGS:+${RUSTFLAGS} }${rust_path_remap_flags}"
 cargo build -p attestation-agent --bin ttrpc-aa --release --no-default-features --features bin,ttrpc,rust-crypto,coco_as,kbs,instance_info,%{attester_features} --target %{rust_target}
 cargo build -p attestation-agent --bin ttrpc-aa-client --release --no-default-features --features bin,ttrpc,eventlog --target %{rust_target}
 
+# building the optional baseline enrollment service
+cargo build -p trustiflux-baseline --release --target %{rust_target}
+
 # building the confidential-data-hub
 cargo build -p confidential-data-hub --release --bin cdh-oneshot --no-default-features --features "bin,aliyun,kbs" --target %{rust_target}
 cargo build -p confidential-data-hub --release --bin ttrpc-cdh --no-default-features --features "bin,aliyun,kbs,resource_injection,ttrpc" --target %{rust_target}
@@ -103,6 +114,11 @@ install -m 644 dist/rpm/attestation-agent.toml %{buildroot}%{config_dir}/attesta
 install -d -p %{buildroot}%{_prefix}/bin
 install -m 755 target/%{rust_target}/release/ttrpc-aa %{buildroot}%{_prefix}/bin/attestation-agent
 install -m 755 target/%{rust_target}/release/ttrpc-aa-client %{buildroot}%{_prefix}/bin/attestation-agent-client
+
+# installing the baseline service and its shared AA environment file hook
+install -m 755 target/%{rust_target}/release/trustiflux-baseline %{buildroot}%{_bindir}/trustiflux-baseline
+install -m 644 dist/rpm/trustiflux-baseline.service %{buildroot}%{libdir}/systemd/system/
+install -D -m 644 dist/rpm/trustiflux-baseline.conf %{buildroot}%{libdir}/systemd/system/attestation-agent.service.d/trustiflux-baseline.conf
 
 # install dracut modules
 install -d -p %{buildroot}%{libdir}/dracut/modules.d/99attestation-agent
@@ -150,6 +166,13 @@ rm -rf %{buildroot}
 %{libdir}/dracut/modules.d/99attestation-agent/attestation-agent.toml
 %{libdir}/dracut/modules.d/99attestation-agent/attestation-agent-platform-detect.sh
 %{libdir}/dracut/modules.d/99attestation-agent/attestation-agent-platform-detect.service
+
+%files -n trustiflux-baseline
+%doc trustiflux-baseline/README.md
+%{_bindir}/trustiflux-baseline
+%{libdir}/systemd/system/trustiflux-baseline.service
+%dir %{libdir}/systemd/system/attestation-agent.service.d
+%{libdir}/systemd/system/attestation-agent.service.d/trustiflux-baseline.conf
 
 %files -n trustiflux-api-server
 %dir %{config_dir}

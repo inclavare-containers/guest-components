@@ -10,6 +10,8 @@ on:
       - 'attestation-agent/**'
       - 'confidential-data-hub/**'
       - 'api-server-rest/**'
+      - 'trustiflux-baseline/**'
+      - 'dist/rpm/trustiflux-baseline.*'
       - 'protos/**'
       - '.github/workflows/native-rpm.yml'
   pull_request:
@@ -21,6 +23,8 @@ on:
       - 'attestation-agent/**'
       - 'confidential-data-hub/**'
       - 'api-server-rest/**'
+      - 'trustiflux-baseline/**'
+      - 'dist/rpm/trustiflux-baseline.*'
       - 'protos/**'
       - '.github/workflows/native-rpm.yml'
   workflow_dispatch:
@@ -29,6 +33,20 @@ permissions:
   contents: read
 
 jobs:
+  baseline:
+    name: Trustiflux baseline tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          toolchain: 1.88.0
+          components: clippy, rustfmt
+      - run: sudo apt-get update && sudo apt-get install -y protobuf-compiler libssl-dev
+      - run: cargo fmt -p trustiflux-baseline --check
+      - run: cargo clippy --locked -p trustiflux-baseline --all-targets --no-deps -- -D warnings
+      - run: cargo test --locked -p trustiflux-baseline
+
   build:
     name: ${{ matrix.distro }} / ${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}

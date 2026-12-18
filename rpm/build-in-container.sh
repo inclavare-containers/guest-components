@@ -18,6 +18,7 @@ dnf install -y /build/RPMS/"$arch"/*.rpm
 attestation-agent --version
 confidential-data-hub --version
 trustiflux-api-server --version
+trustiflux-baseline --version
 mkdir -p /output/RPMS /output/SRPMS
 cp -a /build/RPMS/. /output/RPMS/
 cp -a /build/SRPMS/. /output/SRPMS/
