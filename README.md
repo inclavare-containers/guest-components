@@ -9,6 +9,9 @@ This repository includes tools and components for confidential container images.
 An agent for facilitating attestation protocols.
 Can be built as a library to run in a process-based enclave or built as a process that runs inside a confidential vm.
 
+[Trustiflux baseline](trustiflux-baseline)
+Optional one-shot service for enrolling verified guest measurements in Trustee RVPS during provisioning.
+
 [image-rs](image-rs)
 Rust implementation of the container image management library.
 

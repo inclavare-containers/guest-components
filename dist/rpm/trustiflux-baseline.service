@@ -1,0 +1,21 @@
+[Unit]
+Description=Enroll Trustee reference values from Attestation Agent evidence
+Requires=attestation-agent.service
+Wants=network-online.target
+After=network-online.target attestation-agent.service
+ConditionPathExists=/run/trustiflux-baseline/token
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/trustiflux/trustee.env
+ExecStart=/usr/bin/trustiflux-baseline
+TimeoutStartSec=10min
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

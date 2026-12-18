@@ -63,4 +63,5 @@ outputs:
   - path: /tmp/rpmbuild/SRPMS/trustiflux-${VERSION}-${RELEASE}.al8.src.rpm
   - path: /tmp/rpmbuild/RPMS/x86_64/attestation-agent-${VERSION}-${RELEASE}.al8.x86_64.rpm
   - path: /tmp/rpmbuild/RPMS/x86_64/confidential-data-hub-${VERSION}-${RELEASE}.al8.x86_64.rpm
+  - path: /tmp/rpmbuild/RPMS/x86_64/trustiflux-baseline-${VERSION}-${RELEASE}.al8.x86_64.rpm
   - path: /tmp/rpmbuild/RPMS/x86_64/trustiflux-api-server-${VERSION}-${RELEASE}.al8.x86_64.rpm
