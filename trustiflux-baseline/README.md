@@ -89,9 +89,26 @@ no compare-and-swap for structured arrays. A read-back checks that updated
 keys contain the expected values but cannot prevent competing updates.
 
 The installed AA must support the platform. This package does not change its
-attester features. With AA 1.8.1 the RPM uses PCR16 for TPM file events.
-Trustee 1.11.2 checks PCR17. On vTPMs where the guest cannot extend PCR17,
-boot and command line values can still be enrolled. File measurements
-remain unapproved. Do not use unverified events as a workaround.
+attester features.
+
+### TPM file measurements
+
+The AA 1.8.1 RPM measures files into PCR16. Trustee 1.11.2 only appraises
+AA events in PCR17. With that combination, boot and command line enrollment
+can succeed while file enrollment is skipped and the default KBS policy
+denies access.
+
+With [Trustee #263](https://github.com/openanolis/trustee/pull/263),
+keep the existing AA configuration. The verifier accepts a single AAEL
+register, PCR16 or PCR17.
+PCR16 requires a signed PCR17 containing only zeros or only ones. Mixed
+AAEL registers and failed replays cannot produce verified file events.
+PCR16 is resettable at locality 0 on PC Client TPMs.
+
+After upgrading Trustee, run the unit again during trusted provisioning
+with the required files already measured. It adds missing
+`aael.tpm.required_files` and `measurement.file.<path>` values and keeps
+earlier approvals. The unit never enrolls raw events. TPM registration,
+file measurements and the normal KBS checks still apply.
 
 Run the tests with `cargo test --locked -p trustiflux-baseline`.
