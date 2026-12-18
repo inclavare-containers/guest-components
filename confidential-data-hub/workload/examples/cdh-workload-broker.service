@@ -1,0 +1,24 @@
+[Unit]
+Description=CDH TDX workload identity broker
+Requires=attestation-agent.service
+After=attestation-agent.service
+
+[Service]
+Type=simple
+User=root
+Group=root
+RuntimeDirectory=cdh-workload
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=no
+UMask=0077
+ExecStart=/usr/local/bin/cdh-workload-broker --config /etc/cdh-workload/broker.toml
+Restart=on-failure
+RestartSec=5s
+LimitCORE=0
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+RestrictAddressFamilies=AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

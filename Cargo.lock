@@ -1056,6 +1056,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "cdh-workload"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "canon-json",
+ "clap",
+ "ed25519-dalek",
+ "hex",
+ "kbs-types",
+ "kbs_protocol",
+ "nix 0.29.0",
+ "p256",
+ "reqwest 0.13.4",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
+ "toml 0.8.23",
+ "zeroize",
+]
+
+[[package]]
 name = "cexpr"
 version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4488,6 +4512,7 @@ dependencies = [
  "cfg-if",
  "cfg_aliases",
  "libc",
+ "memoffset 0.9.1",
 ]
 
 [[package]]

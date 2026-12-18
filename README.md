@@ -35,6 +35,9 @@ Utility for sealing and unsealing sealed secrets
 [CDH Client](confidential-data-hub/hub/src/bin)
 A tool for exercising CDH endpoints
 
+[TDX workload broker and client](confidential-data-hub/workload/README.md)
+Optional Linux tools for binding a Trustee resource to one workload in a shared TDX guest.
+
 [CDH Go Client](confidential-data-hub/golang)
 A Go tool for exercising CDH endpoints
 

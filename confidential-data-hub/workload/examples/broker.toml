@@ -1,0 +1,18 @@
+# Install as /etc/cdh-workload/broker.toml, owned by root and mode 0600.
+# Replace both digests with approved build outputs before starting the broker.
+socket = "/run/cdh-workload/broker.sock"
+socket_gid = 24000
+aa_socket = "unix:///run/confidential-containers/attestation-agent/attestation-agent.sock"
+signing_key = "/etc/cdh-workload/signing.pem"
+audience = "pay-test"
+
+# Each UID belongs to one trusted launcher-managed application in this guest.
+[[workloads]]
+id = "pay"
+uid = 21001
+exe_sha256 = "REPLACE_WITH_APPROVED_PAY_SHA256"
+
+[[workloads]]
+id = "billing"
+uid = 21002
+exe_sha256 = "REPLACE_WITH_APPROVED_BILLING_SHA256"
