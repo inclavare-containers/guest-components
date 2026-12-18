@@ -1,0 +1,28 @@
+[package]
+name = "trustiflux-baseline"
+version = "0.1.0"
+edition = "2021"
+rust-version.workspace = true
+license = "Apache-2.0"
+description = "Enroll default Trustee reference values from Attestation Agent evidence"
+
+[dependencies]
+anyhow.workspace = true
+base64.workspace = true
+clap = { workspace = true, features = ["derive", "env"] }
+jsonwebtoken = { version = "10.4", default-features = false, features = ["rust_crypto"] }
+openssl.workspace = true
+protos = { path = "../protos", default-features = false, features = ["ttrpc"] }
+rand.workspace = true
+reqwest = { workspace = true, features = ["json", "native-tls"] }
+serde_json.workspace = true
+sha2.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "time"] }
+toml.workspace = true
+ttrpc = { workspace = true, features = ["async"] }
+url.workspace = true
+
+[dev-dependencies]
+async-trait.workspace = true
+axum = { version = "0.7", default-features = false, features = ["tokio", "http1"] }
+tempfile.workspace = true
