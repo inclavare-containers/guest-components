@@ -9,6 +9,22 @@ use serde_json::{json, Map, Value};
 
 type References = Map<String, Value>;
 
+// A shared RVPS can already have separate SM3 (CSV) and SM-3 (Hygon TPM)
+// approvals. Select the CSV key once so the write and read-back agree.
+fn select_csv_boot_keys(current: &References, observed: &mut References) {
+    if !observed.contains_key("csv.profiles") {
+        return;
+    }
+    for component in crate::claims::BOOT.into_iter().chain(["kernel_cmdline"]) {
+        let legacy = format!("measurement.{component}.SM3");
+        if current.contains_key(&legacy) {
+            if let Some(values) = observed.remove(&format!("measurement.{component}.SM-3")) {
+                observed.insert(legacy, values);
+            }
+        }
+    }
+}
+
 async fn query(client: &Client, url: &str, token: &str) -> Result<References> {
     let response = client
         .get(format!("{url}/rvps/query"))
@@ -55,8 +71,14 @@ fn changes(current: &References, observed: References) -> Result<References> {
     Ok(changes)
 }
 
-pub async fn enroll(client: &Client, url: &str, token: &str, observed: References) -> Result<()> {
+pub async fn enroll(
+    client: &Client,
+    url: &str,
+    token: &str,
+    mut observed: References,
+) -> Result<()> {
     let current = query(client, url, token).await?;
+    select_csv_boot_keys(&current, &mut observed);
     let count = observed.len();
     let updates = changes(&current, observed)?;
     if updates.is_empty() {
@@ -94,6 +116,52 @@ pub async fn enroll(client: &Client, url: &str, token: &str, observed: Reference
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn csv_only_reuses_legacy_keys_for_the_five_boot_components() -> Result<()> {
+        let components = ["shim", "grub", "kernel", "initrd", "kernel_cmdline"];
+        let mut current = References::new();
+        let mut observed = References::new();
+        for name in components {
+            current.insert(format!("measurement.{name}.SM3"), json!(["old"]));
+            observed.insert(format!("measurement.{name}.SM-3"), json!(["new"]));
+        }
+        current.insert("measurement.file./etc/app.SM3".into(), json!(["old"]));
+        observed.insert("measurement.file./etc/app.SM-3".into(), json!(["new"]));
+        let original = observed.clone();
+        select_csv_boot_keys(&current, &mut observed);
+        assert_eq!(observed, original);
+
+        observed.insert("csv.profiles".into(), json!([{}]));
+        select_csv_boot_keys(&current, &mut observed);
+        assert!(observed.contains_key("measurement.file./etc/app.SM-3"));
+        assert!(!observed.contains_key("measurement.file./etc/app.SM3"));
+        let updates = changes(&current, observed.clone())?;
+        for name in components {
+            assert_eq!(
+                updates[&format!("measurement.{name}.SM3")],
+                json!(["old", "new"])
+            );
+        }
+        current.extend(updates);
+        assert!(changes(&current, observed)?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_legacy_csv_refs_prevent_canonical_writes() -> Result<()> {
+        let current = serde_json::from_value(json!({
+            "measurement.kernel.SM3": null,
+            "measurement.kernel.SM-3": ["new"]
+        }))?;
+        let mut observed = serde_json::from_value(json!({
+            "csv.profiles": [{}],
+            "measurement.kernel.SM-3": ["new"]
+        }))?;
+        select_csv_boot_keys(&current, &mut observed);
+        assert!(changes(&current, observed).is_err());
+        Ok(())
+    }
 
     #[test]
     fn merge_only_new_values_and_preserve_unknown_keys() -> Result<()> {

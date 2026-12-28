@@ -128,12 +128,18 @@ async fn attest(State(f): State<Arc<Fixture>>, body: String) -> String {
     let claims = json!({
         "runtime_data_claims": if call == 4 { json!({"nonce":"stale"}) } else {runtime.clone()},
         "csv": {
-            "version":"1", "vm_id":"ab".repeat(16), "vm_version":"cd".repeat(16),
+            "version":"2", "vm_id":"ab".repeat(16), "vm_version":"cd".repeat(16),
             "serial_number":if call < 3 {"first"} else {"second"},
             "cek_body_sha256":"15".repeat(32), "user_pubkey_digest":"12".repeat(32),
             "policy":{"nodbg":1, "noks":1, "es":0, "nosend":0, "domain":0, "csv":1, "csv3":0,
                 "asid_reuse":0, "hsk_version":0, "cek_version":0, "api_major":1, "api_minor":0},
-            "measure":"34".repeat(32)
+            "measure":"34".repeat(32),
+            "uefi_event_logs":[
+                {"index":3, "type_name":"EV_IPL", "details":{"string":"grub_linuxefi Kernel"},
+                 "digests":[{"alg":"SM3","digest":"56".repeat(32)}]},
+                {"index":3, "type_name":"EV_IPL", "details":{"string":"grub_linuxefi Initrd"},
+                 "digests":[{"alg":"SM3","digest":"78".repeat(32)}]}
+            ]
         }
     });
     let expiry = if call == 5 {
@@ -175,10 +181,11 @@ async fn enroll_once_per_sample_preserves_complete_profiles_and_rejects_replay()
     let dir = tempfile::tempdir()?;
     let socket = format!("unix://{}/aa.sock", dir.path().display());
     let f = Arc::new(Fixture::new()?);
-    f.values
-        .lock()
-        .unwrap()
-        .insert("unrelated".into(), json!({"keep":true}));
+    f.values.lock().unwrap().extend([
+        ("unrelated".into(), json!({"keep":true})),
+        ("measurement.kernel.SM3".into(), json!(["11".repeat(32)])),
+        ("measurement.kernel.SM-3".into(), json!(["22".repeat(32)])),
+    ]);
     let mut aa = Server::new()
         .bind(&socket)?
         .register_service(create_attestation_agent_service(f.clone()));
@@ -216,6 +223,13 @@ async fn enroll_once_per_sample_preserves_complete_profiles_and_rejects_replay()
         assert_eq!(f.writes.load(Ordering::SeqCst), writes);
         let stored = f.values.lock().unwrap();
         assert_eq!(stored["csv.measurement"], json!(["34".repeat(32)]));
+        assert_eq!(
+            stored["measurement.kernel.SM3"],
+            json!(["11".repeat(32), "56".repeat(32)])
+        );
+        assert_eq!(stored["measurement.kernel.SM-3"], json!(["22".repeat(32)]));
+        assert_eq!(stored["measurement.initrd.SM-3"], json!(["78".repeat(32)]));
+        assert!(!stored.contains_key("measurement.initrd.SM3"));
         let profiles = stored["csv.profiles"].as_array().unwrap();
         assert_eq!(profiles.len(), writes);
         assert_eq!(profiles[0]["serial_number"], "first");
