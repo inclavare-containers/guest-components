@@ -81,6 +81,19 @@ Missing measurements are reported and never synthesized. Successful
 registration alone does not guarantee KBS release, especially for CSV V1
 or guests without measured files.
 
+For CSV V2, upgrade Trustee's active appraisal policy to accept both
+`SM-3` and `SM3` before deploying this tool. An older policy that only
+looks up `SM3` will miss newly enrolled `SM-3` values. Check any persisted
+policy during the upgrade.
+
+New CSV boot and command line keys use `SM-3`, for example
+`measurement.kernel.SM-3`. If RVPS already has `measurement.kernel.SM3`,
+the tool continues to use that key, even when both spellings exist.
+This preserves separate CSV and Hygon TPM approvals in existing stores.
+The tool makes this choice independently for each of the five components.
+With only `SM-3` present, the two platforms share the same list for that
+component. File paths and other reference keys are unchanged.
+
 Unchanged values cause no write. New values retain earlier approvals.
 A CSV profile is a complete identity and policy tuple, including the CEK
 body hash computed by Trustee. Revoke old values separately when retiring

@@ -11,7 +11,7 @@ use anyhow::{ensure, Context, Result};
 use serde_json::{json, Value};
 
 const INTEL_VENDOR: &str = "939a7233f79c4ca9940a0db3957f0607";
-const BOOT: [&str; 4] = ["grub", "shim", "kernel", "initrd"];
+pub(super) const BOOT: [&str; 4] = ["grub", "shim", "kernel", "initrd"];
 
 type References = BTreeMap<String, Vec<Value>>;
 
@@ -80,7 +80,7 @@ pub fn extract(tee: &str, claims: &Value) -> Result<Value> {
                 eprintln!("CSV v1 has no authenticated UEFI or AAEL measurements");
                 return Ok(serde_json::to_value(refs)?);
             }
-            uefi_boot(c, "SM3", 64, &mut refs)?;
+            uefi_boot(c, "SM-3", 64, &mut refs)?;
         }
         "tpm" | "hygontpm" => {
             if c["registrar_verified"] != true {
@@ -149,11 +149,12 @@ fn uefi_boot(c: &Value, alg: &str, len: usize, refs: &mut References) -> Result<
     for event in events.as_array().context("invalid UEFI event log")? {
         let details = &event["details"];
         let mut record = |component: &str| -> Result<()> {
-            // Rego uses digests[0]. Only the platform's replayed bank and
-            // registers are authenticated by the TDX and CSV verifiers.
+            // Check the platform's replayed bank. CSV CCEL reports SM3 even
+            // when the RVPS key uses SM-3.
             let digest = &event["digests"][0];
+            let matches_bank = digest["alg"] == alg || (alg == "SM-3" && digest["alg"] == "SM3");
             ensure!(
-                matches!(event["index"].as_u64(), Some(1..=4)) && digest["alg"] == alg,
+                matches!(event["index"].as_u64(), Some(1..=4)) && matches_bank,
                 "{component} outside the replayed CCEL bank"
             );
             lower_hex(&digest["digest"], len).context("invalid CCEL digest")?;
@@ -350,10 +351,16 @@ mod tests {
         claims["csv"]["verified_aael"] = json!([file("/bin/aa", &measure)]);
         let refs = extract("csv", &claims).unwrap();
         assert_eq!(
-            refs["measurement.kernel_cmdline.SM3"],
+            refs["measurement.kernel_cmdline.SM-3"],
             json!(["56".repeat(32)])
         );
+        assert!(refs.get("measurement.kernel_cmdline.SM3").is_none());
         assert_eq!(refs["aael.csv.required_files"], json!(["/bin/aa"]));
+        claims["csv"]["uefi_event_logs"][0]["digests"][0]["alg"] = json!("SM-3");
+        assert_eq!(extract("csv", &claims).unwrap(), refs);
+        claims["csv"]["uefi_event_logs"][0]["digests"][0]["alg"] = json!("SHA-256");
+        assert!(extract("csv", &claims).is_err());
+        claims["csv"]["uefi_event_logs"][0]["digests"][0]["alg"] = json!("SM3");
         claims["csv"]["policy"]["noks"] = json!(0);
         assert!(extract("csv", &claims).is_err());
         claims["csv"]["policy"]["noks"] = json!(1);
