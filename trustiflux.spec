@@ -3,7 +3,7 @@
 %global libdir /usr/lib
 
 Name:		trustiflux
-Version:	1.8.1
+Version:	1.8.2
 Release:	%{release}%{?dist}
 Summary:	A daemon service running inside TEE (Trusted Execution Environment) to confidential resource related APIs
 
@@ -191,6 +191,13 @@ rm -rf %{buildroot}
 %{libdir}/dracut/modules.d/99confidential-data-hub/module-setup.sh
 
 %changelog
+* Tue Dec 29 2026 Jiale Zhang <zhangjiale@linux.alibaba.com> - 1.8.2-1
+- Include AA instance metadata in KBS resource reads from AA and CDH
+  so Trustee Gateway can record the same client IP as for attestation
+- Add the optional trustiflux-baseline RPM for one-shot enrollment of
+  Trustee RVPS reference values during trusted provisioning
+- Use SM-3 for new CSV boot and command line keys and keep existing SM3 keys
+
 * Tue Dec 01 2026 Jiale Zhang <zhangjiale@linux.alibaba.com> - 1.8.1-1
 - Attestation: bind NVIDIA GPU evidence to the primary quote and fix H20
   certificate extraction and zero-device fallback
