@@ -19,8 +19,7 @@ use serde_json::json;
 use crate::{
     api::KbsClientCapabilities,
     client::{
-        resource_url, ClientTee, KbsClient, KBS_GET_RESOURCE_MAX_ATTEMPT, KBS_PREFIX,
-        KBS_PROTOCOL_VERSION,
+        ClientTee, KbsClient, KBS_GET_RESOURCE_MAX_ATTEMPT, KBS_PREFIX, KBS_PROTOCOL_VERSION,
     },
     evidence_provider::EvidenceProvider,
     keypair::TeeKeyPair,
@@ -301,16 +300,8 @@ impl KbsClient<Box<dyn EvidenceProvider>> {
 
         debug!("send attest request.");
         let mut request_builder = self
-            .http_client
-            .post(attest_endpoint)
+            .with_instance_info(self.http_client.post(attest_endpoint))
             .header("Content-Type", "application/json");
-
-        // Add AAInstanceInfo header if the environment variable is set
-        if let Ok(aa_instance_info) =
-            std::fs::read_to_string("/run/attestation-agent/instance_info/instance_info.json")
-        {
-            request_builder = request_builder.header("AAInstanceInfo", aa_instance_info);
-        }
 
         if let Some(api_key) = env::var("TRUSTEE_API_KEY").ok().filter(|k| !k.is_empty()) {
             request_builder = request_builder.bearer_auth(api_key);
@@ -343,25 +334,21 @@ impl KbsClient<Box<dyn EvidenceProvider>> {
 #[async_trait]
 impl KbsClientCapabilities for KbsClient<Box<dyn EvidenceProvider>> {
     async fn get_resource(&mut self, resource_uri: ResourceUri) -> Result<Vec<u8>> {
-        let remote_url = resource_url(&self.kbs_host_url, &resource_uri);
-
         for attempt in 1..=KBS_GET_RESOURCE_MAX_ATTEMPT {
             debug!("KBS client: trying to request KBS, attempt {attempt}");
 
-            let mut request_builder = self.http_client.get(&remote_url);
+            let api_key = env::var("TRUSTEE_API_KEY").ok().filter(|k| !k.is_empty());
+            if api_key.is_some() && self.token.is_none() {
+                self.rcar_handshake()
+                    .await
+                    .map_err(|e| Error::RcarHandshake(format!("{e:#?}")))?;
+            }
 
-            if let Some(api_key) = env::var("TRUSTEE_API_KEY").ok().filter(|k| !k.is_empty()) {
-                if self.token.is_none() {
-                    self.rcar_handshake()
-                        .await
-                        .map_err(|e| Error::RcarHandshake(format!("{e:#?}")))?;
-                }
-
-                if let Some(token) = &self.token {
-                    request_builder = request_builder
-                        .header("Attestation", &token.content)
-                        .bearer_auth(api_key);
-                }
+            let mut request_builder = self.resource_request(&resource_uri);
+            if let (Some(api_key), Some(token)) = (api_key, &self.token) {
+                request_builder = request_builder
+                    .header("Attestation", &token.content)
+                    .bearer_auth(api_key);
             }
 
             let res = request_builder

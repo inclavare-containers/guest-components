@@ -117,6 +117,7 @@ impl<T> KbsClientBuilder<T> {
                 .build()
                 .context("Build KBS http client")?,
             kbs_host_url: self.kbs_host_url,
+            instance_info_path: "/run/attestation-agent/instance_info/instance_info.json".into(),
             _initdata: self.initdata,
         };
 

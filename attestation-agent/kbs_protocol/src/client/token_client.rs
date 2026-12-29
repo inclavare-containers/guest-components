@@ -12,7 +12,7 @@ use resource_uri::ResourceUri;
 
 use crate::{
     api::KbsClientCapabilities,
-    client::{resource_url, KbsClient, KBS_GET_RESOURCE_MAX_ATTEMPT},
+    client::{KbsClient, KBS_GET_RESOURCE_MAX_ATTEMPT},
     token_provider::TokenProvider,
     Error, Result,
 };
@@ -45,8 +45,6 @@ impl KbsClient<Box<dyn TokenProvider>> {
 #[async_trait]
 impl KbsClientCapabilities for KbsClient<Box<dyn TokenProvider>> {
     async fn get_resource(&mut self, resource_uri: ResourceUri) -> Result<Vec<u8>> {
-        let remote_url = resource_url(&self.kbs_host_url, &resource_uri);
-
         for attempt in 1..=KBS_GET_RESOURCE_MAX_ATTEMPT {
             debug!("KBS client: trying to request KBS, attempt {attempt}");
             if self.token.is_none() {
@@ -56,7 +54,7 @@ impl KbsClientCapabilities for KbsClient<Box<dyn TokenProvider>> {
             let token = self.token.as_ref().expect("token must have been got");
 
             let request =
-                Self::apply_token_header(self.http_client.get(&remote_url), &token.content);
+                Self::apply_token_header(self.resource_request(&resource_uri), &token.content);
 
             let res = request
                 .send()
