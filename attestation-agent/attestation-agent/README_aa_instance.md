@@ -2,7 +2,15 @@
 
 ## 概述
 
-`aa_instance` 配置项允许 Attestation Agent 获取运行实例的信息，并将其设置到环境变量 `AA_INSTANCE_INFO` 中。
+配置 `aa_instance.instance_type` 后，AA 在初始化时将实例信息写入 `/run/attestation-agent/instance_info/instance_info.json`。此功能需要 AA 启用 `instance_info` 编译特性，不依赖心跳开关。
+
+## KBS 审计
+
+AA 发起 KBS 认证（`POST /kbs/v0/attest`）时，以及 AA 和 CDH 取密（`GET /kbs/v0/resource/...`）时，客户端都会读取该文件，通过 `AAInstanceInfo` 请求头上报实例信息。文件不可读或内容无效时，客户端会省略这个请求头，继续发送请求。
+
+同机 RPM 部署无需额外配置。分容器部署时，请将 AA 的 `/run/attestation-agent/instance_info` 目录只读挂载到 CDH 容器的相同路径。只共享 AA 的 RPC 套接字无法传递该文件。
+
+Trustee Gateway 优先将实例上报的 `ip` 记为客户端 IP。缺少 `ip` 时，网关使用该次请求的网络来源地址。
 
 ## 配置选项
 
@@ -42,13 +50,13 @@ interval_minutes = 3
 1. **初始化时获取实例信息**: 当 AttestationAgent 对象初始化时，如果配置了 `instance_type`，系统会：
    - 调用相应的实例信息获取模块
    - 获取当前运行环境的实例信息
-   - 将获取到的信息写入环境变量 `AA_INSTANCE_INFO`
+   - 将获取到的信息写入 `instance_info.json`
 
 2. **心跳功能**: 如果启用了 `aa_instance.heartbeat.enabled`，系统会：
    - 按配置的间隔（默认5分钟）向TRUSTEE服务器发送心跳请求
    - URL获取优先级：环境变量 `TRUSTEE_URL` > 配置文件 `trustee_url`
    - API路径: `/aa-instance/heartbeat`, 此API由Trustee Gateway提供
-   - 在请求头中携带 `AAInstanceInfo`，值为 `AA_INSTANCE_INFO` 环境变量的内容
+   - 在 `AAInstanceInfo` 请求头中携带实例信息文件的内容
    - 如果心跳失败，记录警告日志但不影响服务运行
 
 3. **错误处理**: 如果获取实例信息失败（例如不在相应的云环境中），系统会：
@@ -61,11 +69,12 @@ interval_minutes = 3
 
 获取阿里云ECS实例的元数据信息，包括：
 - 实例ID (instance_id)
-- 实例名称 (instance_name)  
+- 实例名称 (instance_name)
 - 账户ID (owner_account_id)
 - 镜像ID (image_id)
+- 实例 IP (`ip`)，优先使用弹性公网 IP，其次使用私网 IP
 
-返回的信息以JSON格式存储在环境变量中。
+如果 ECS 元数据服务不可用，AA 会尝试获取本机的实例信息和 IPv4 地址。
 
 ### aliyun_eas
 
@@ -74,7 +83,7 @@ interval_minutes = 3
 - 实例ID (eas_instance_id) - 环境变量 `EAS_INSTANCE_ID`
 - Pod名称 (eas_pod_name) - 环境变量 `POD_NAME`
 
-如果环境变量未设置，则对应字段为空字符串。返回的信息以JSON格式存储在环境变量中。
+如果环境变量未设置，则对应字段为空字符串。EAS 实例信息不包含 `ip` 字段。
 
 ## 使用示例
 
@@ -99,7 +108,6 @@ interval_minutes = 3
 
 ## 环境变量
 
-- `AA_INSTANCE_INFO`: 包含实例信息的JSON字符串
 - `TRUSTEE_URL`: trustee gateway URL
 - `EAS_MODEL_ID`: EAS模型ID（aliyun_eas）
 - `EAS_INSTANCE_ID`: EAS实例ID（aliyun_eas）
