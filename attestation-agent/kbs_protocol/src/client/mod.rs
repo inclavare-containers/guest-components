@@ -19,9 +19,17 @@ pub mod rcar_client;
 #[cfg(feature = "passport")]
 pub mod token_client;
 
+#[cfg(all(test, unix, any(feature = "background_check", feature = "passport")))]
+mod instance_info_tests;
+
+use std::path::PathBuf;
+
 use kbs_types::{Response, Tee};
-use reqwest::header::CONTENT_TYPE;
-use resource_uri::ResourceUri;
+use reqwest::{
+    header::{HeaderValue, CONTENT_TYPE},
+    RequestBuilder,
+};
+use resource_uri::{ResourceUri, DEFAULT_RESOURCE_PLUGIN};
 
 use crate::{keypair::TeeKeyPair, token_provider::Token, Error, Result};
 
@@ -46,6 +54,9 @@ pub struct KbsClient<T> {
     /// KBS Host URL
     pub(crate) kbs_host_url: String,
 
+    /// Instance metadata written by AA and shared with CDH.
+    pub(crate) instance_info_path: PathBuf,
+
     /// token
     pub(crate) token: Option<Token>,
 
@@ -60,6 +71,32 @@ pub const KBS_GET_RESOURCE_MAX_ATTEMPT: u64 = 3;
 pub const KBS_PREFIX: &str = "kbs/v0";
 
 impl<T> KbsClient<T> {
+    // AA can populate or replace the file after the client was built. Audit
+    // metadata is optional and must not prevent attestation or resource reads.
+    fn with_instance_info(&self, request: RequestBuilder) -> RequestBuilder {
+        let Ok(info) = std::fs::read_to_string(&self.instance_info_path) else {
+            return request;
+        };
+        let info = info.trim();
+        let Ok(serde_json::Value::Object(_)) = serde_json::from_str(info) else {
+            return request;
+        };
+        let Ok(mut value) = HeaderValue::from_str(info) else {
+            return request;
+        };
+        value.set_sensitive(true);
+        request.header("AAInstanceInfo", value)
+    }
+
+    fn resource_request(&self, uri: &ResourceUri) -> RequestBuilder {
+        let request = self.http_client.get(resource_url(&self.kbs_host_url, uri));
+        if uri.plugin() == DEFAULT_RESOURCE_PLUGIN {
+            self.with_instance_info(request)
+        } else {
+            request
+        }
+    }
+
     /// Decode a successful plugin response according to Trustee's response
     /// contract. Encrypted plugin responses use the KBS JWE JSON envelope;
     /// plaintext plugins use a non-JSON content type and return their bytes
