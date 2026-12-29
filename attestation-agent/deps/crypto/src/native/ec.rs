@@ -175,9 +175,7 @@ impl P256EcKeyPair {
         let mut _y = BigNum::new()?;
         let mut ctx = BigNumContext::new()?;
         public_key.affine_coordinates_gfp(private_key.group(), &mut x, &mut _y, &mut ctx)?;
-        let mut x = x.to_vec();
-        x.resize(32, b'0');
-        Ok(x)
+        Ok(x.to_vec_padded(32)?)
     }
 
     pub fn y(&self) -> Result<Vec<u8>> {
@@ -187,8 +185,30 @@ impl P256EcKeyPair {
         let mut y = BigNum::new()?;
         let mut ctx = BigNumContext::new()?;
         public_key.affine_coordinates_gfp(private_key.group(), &mut _x, &mut y, &mut ctx)?;
-        let mut y = y.to_vec();
-        y.resize(32, b'0');
-        Ok(y)
+        Ok(y.to_vec_padded(32)?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use openssl::ec::{EcPoint, PointConversionForm};
+
+    #[test]
+    fn recipient_coordinates_keep_leading_zero_bytes() -> Result<()> {
+        let group = EcGroup::from_curve_name(Nid::X9_62_PRIME256V1)?;
+        let mut ctx = BigNumContext::new()?;
+        // Public test point 43 * G has a leading zero in y.
+        let scalar = BigNum::from_u32(43)?;
+        let mut point = EcPoint::new(&group)?;
+        point.mul_generator2(&group, &scalar, &mut ctx)?;
+        let sec1 = point.to_bytes(&group, PointConversionForm::UNCOMPRESSED, &mut ctx)?;
+        assert_eq!(sec1[33], 0);
+        let private_key =
+            PKey::from_ec_key(EcKey::from_private_components(&group, &scalar, &point)?)?;
+        let pair = P256EcKeyPair { private_key };
+        assert_eq!(pair.x()?, &sec1[1..33]);
+        assert_eq!(pair.y()?, &sec1[33..]);
+        Ok(())
     }
 }

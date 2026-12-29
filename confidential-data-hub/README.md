@@ -7,6 +7,10 @@ For an attestation-enabled Aliyun KMS instance, configure the explicit
 `aliyun_kms_kbc` GetResource backend. See
 [KMS GetResource configuration and usage](docs/aliyun-kms-get-resource.md).
 
+For separate workloads in a shared Linux TDX guest, see the
+[workload broker and in-process client](workload/README.md). This optional
+package uses a dedicated Trustee KBS and leaves the regular CDH APIs unchanged.
+
 CDH supports decryption of encrypted images. When
 `OCICRYPT_KEYPROVIDER_CONFIG` is unset, CDH creates
 `/run/confidential-containers/cdh/ocicrypt_config.json`, maps the historical
